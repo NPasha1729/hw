@@ -1,0 +1,10 @@
+{
+  "machine": "Dell Precision 3591 (Core Ultra 7 165H, RTX 1000 Ada 6 GB, 32 GB) - the buyer's benchmark machine, bought almost new for about 90k INR",
+  "measured": "2026-11-28 and 2026-11-29 (two full admin runs on AC), kit v1.0.0",
+  "render_secs": 3.45,
+  "gpu_work": 280.0,
+  "cpu_sustained_pct": 208,
+  "disk_read_mbs": 2153,
+  "disk_write_mbs": 1854,
+  "llm_tg": 195.0
+}

@@ -1,0 +1,119 @@
+# Battle-tests go.sh (Mac full torture, Linux basic) on real GitHub-hosted machines on every change.
+# These are virtual machines: no battery, no Activation Lock and no real heat, so those results are not proof.
+# What this proves: every step runs start to finish, tools pass their checksum and Gatekeeper, and each
+# fallback (no tools, altered tool, crash on the previous run, no terminal) does what the README says.
+name: mac-linux
+on:
+  push:
+    paths: ['go.sh', 'PROMPT.md', 'reference/**', 'tools/fetch_assets.py', '.github/workflows/mac-linux.yml']
+  workflow_dispatch:
+
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Put the pinned Mac tools where the USB stick has them (assets/), checksums as in fetch_assets.py
+        run: |
+          set -e
+          val() { python3 -c "import re,sys;t=open('tools/fetch_assets.py').read();print(re.search(r'^'+sys.argv[1]+r'\s*=\s*\"([^\"]+)\"',t,re.M).group(1))" "$1"; }
+          pin() { python3 -c "import re,sys;t=open('tools/fetch_assets.py').read();print(re.search(r'\"'+sys.argv[1]+r'\":\s*\"([0-9a-f]{64})\"',t).group(1))" "$1"; }
+          LLAMA=$(val LLAMA); SMART=$(val SMART)
+          if [ "$(uname -m)" = "arm64" ]; then SUF=arm64; FFDIR=arm64/$(val FFMAC_ARM); FFPIN=$(pin ffmpeg-mac-arm64)
+          else SUF=x64; FFDIR=amd64/$(val FFMAC_X64); FFPIN=$(pin ffmpeg-mac-x64); fi
+          mkdir -p assets/mac/llama-$SUF assets/mac/ffmpeg-$SUF assets/mac/smartctl assets/model
+          curl -sSfL "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA/llama-$LLAMA-bin-macos-$SUF.tar.gz" | tar -xz -C assets/mac/llama-$SUF
+          curl -sSfL -o /tmp/ff.zip "https://ffmpeg.martin-riedl.de/download/macos/$FFDIR/ffmpeg.zip"
+          echo "$FFPIN  /tmp/ff.zip" | shasum -a 256 -c -
+          unzip -q -o /tmp/ff.zip -d assets/mac/ffmpeg-$SUF
+          curl -sSfL -o /tmp/sm.dmg "https://downloads.sourceforge.net/project/smartmontools/smartmontools/${SMART%-*}/smartmontools-$SMART.dmg"
+          echo "$(pin smartctl-mac)  /tmp/sm.dmg" | shasum -a 256 -c -
+          hdiutil attach -nobrowse -readonly -mountpoint /tmp/smdmg /tmp/sm.dmg >/dev/null
+          pkgutil --expand-full /tmp/smdmg/*.pkg /tmp/smpkg
+          cp /tmp/smpkg/Payload/usr/local/sbin/smartctl assets/mac/smartctl/
+          hdiutil detach /tmp/smdmg >/dev/null
+          curl -sSfL -o assets/model/qwen2.5-0.5b-q4km.gguf "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+          # strip exec bits and add the download quarantine flag: the stick (exFAT) and a browser download look like this
+          find assets -type f -exec chmod -x {} +
+          find assets/mac -type f \( -name ffmpeg -o -name llama-bench -o -name smartctl \) -exec xattr -w com.apple.quarantine "0081;00000000;Safari;" {} \;
+          (cd assets && find . -type f ! -name MANIFEST.txt | sed 's|^\./||' | sort | while read f; do echo "$(shasum -a 256 "$f" | awk '{print $1}')  $f"; done > MANIFEST.txt)
+          wc -l assets/MANIFEST.txt
+
+      - name: M1 - full run, all 5 tests, no questions (short stress)
+        env: { HW_AUTO: '1', HW_TESTS: 'disk,render,llm,cpu,gpu', HW_QUICK: '1', HW_OUT: '${{ runner.temp }}/m1' }
+        run: bash ./go.sh
+
+      - name: M2 - interactive plan screen with typed answers (tests 1 and 2, no manual checks)
+        env: { HW_OUT: '${{ runner.temp }}/m2', HW_ANSWERS_FILE: '${{ runner.temp }}/m2-answers.txt' }
+        run: |
+          # 7 intake answers, then: tests "1,2", manual checks "n", Start (Enter)
+          printf 'ci-stall\n50000\nMacBook\n\n\n\n\n1,2\nn\n\n' > "$HW_ANSWERS_FILE"
+          bash ./go.sh
+
+      - name: M3 - machine crashed during the GPU test last time -> RED on this run
+        env: { HW_AUTO: '1', HW_OUT: '${{ runner.temp }}/m3' }
+        run: |
+          printf 'test=gpu\nboot=1\nac=on AC\nat=earlier\n' > "$HOME/Library/Caches/hw-kit/heartbeat"
+          bash ./go.sh
+
+      - name: M4 - altered ffmpeg on the stick is refused
+        env: { HW_AUTO: '1', HW_TESTS: 'render', HW_OUT: '${{ runner.temp }}/m4' }
+        run: |
+          rm -rf "$RUNNER_TEMP/kit4"; cp -R . "$RUNNER_TEMP/kit4"
+          printf 'x' >> "$(find "$RUNNER_TEMP/kit4/assets/mac" -name ffmpeg -type f | head -1)"
+          bash "$RUNNER_TEMP/kit4/go.sh"
+
+      - name: M5 - one-liner style (no tools next to the script, no terminal) -> facts only
+        env: { HW_OUT: '${{ runner.temp }}/m5' }
+        run: cd "$RUNNER_TEMP" && bash <(cat "$GITHUB_WORKSPACE/go.sh") </dev/null
+
+      - name: Check every scenario's report
+        run: |
+          fail=0
+          rep() { find "$RUNNER_TEMP/$1" -name REPORT.md 2>/dev/null | head -1; }
+          need() { if grep -Eq "$2" "$1"; then echo "PASS $3"; else echo "FAIL $3"; grep -E "$4" "$1" | head -3; fail=1; fi; }
+          for s in m1 m2 m3 m4 m5; do [ -n "$(rep $s)" ] || { echo "FAIL $s: no report"; fail=1; }; done
+          r=$(rep m1); echo "======== M1"; sed -n '1,/## Instructions for Claude/p' "$r"
+          need "$r" '^- disk : done' "M1 disk test" '^- disk'
+          need "$r" '^- render : done .*VideoToolbox' "M1 render test" '^- render'
+          need "$r" '^- llm : done' "M1 AI test" '^- llm'
+          need "$r" '^- cpu : done' "M1 CPU stress" '^- cpu'
+          if [ "$(uname -m)" = "arm64" ]; then need "$r" '^- gpu : done - Metal' "M1 GPU stress (Metal)" '^- gpu'; need "$r" '^- llm : done - GPU \(.*MTL' "M1 AI test on Metal" '^- llm'
+          else need "$r" '^- gpu : skipped: Intel Mac' "M1 GPU skipped on Intel" '^- gpu'; fi
+          need "$r" '^- Disk wear: ' "M1 disk-wear line present" 'Disk wear'
+          if sed -n '1,/## Key facts/p' "$r" | grep -q 'claimed'; then echo "FAIL a question text ended up in the report"; fail=1; else echo "PASS no question text in answers"; fi
+          r=$(rep m2); echo "======== M2"; sed -n '/## Load tests/,/## Manual/p' "$r"
+          need "$r" 'label: ci-stall \| asking price: 50000' "M2 typed answers reached the report" 'Machine:'
+          need "$r" '^- disk : done' "M2 chose test 1 (disk)" '^- disk'
+          need "$r" '^- render : done' "M2 chose test 2 (render)" '^- render'
+          need "$r" '^- cpu : not run' "M2 did not run unchosen tests" '^- cpu'
+          r=$(rep m3); need "$r" '\[RED\] Last run, this Mac crashed .* gpu test' "M3 crash on previous run reported RED" 'RED|Last run'
+          r=$(rep m4); need "$r" '^- render : skipped' "M4 altered ffmpeg refused" '^- render'
+          r=$(rep m5); need "$r" '^- disk : not run' "M5 one-liner: facts only" '^- disk'
+          need "$r" '^\| Chip \| .*\| [A-Za-z]' "M5 chip read" 'Chip'
+          exit $fail
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: reports-${{ matrix.os }}
+          path: ${{ runner.temp }}/m*
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Basic facts, no terminal
+        env: { HW_OUT: '${{ runner.temp }}/l1' }
+        run: bash ./go.sh </dev/null
+      - name: Check
+        run: |
+          r=$(find "$RUNNER_TEMP/l1" -name REPORT.md | head -1); sed -n '1,/## Key facts/p' "$r"
+          grep -Eq '^\| Chip \| .*\| [A-Za-z]' "$r" && grep -q 'VERDICT' "$r"
