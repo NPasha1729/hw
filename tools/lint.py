@@ -3,6 +3,11 @@ Checks: ASCII-only scripts, CRLF for .cmd, PowerShell parse errors, PowerShell c
 names ($f vs $F are the SAME variable - this bit us twice), bash -n for go.sh, no reports/assets tracked.
 """
 import os, re, subprocess, sys
+import shutil
+# PowerShell parse check needs Windows PowerShell or pwsh; a Linux cloud session has neither -> skipped, said loudly.
+PS = shutil.which("powershell") or shutil.which("pwsh")
+if not PS:
+    print("lint: PowerShell not found: PS parse check SKIPPED (run lint on Windows before committing .ps1 changes)")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AUTO = {"_", "null", "true", "false", "args", "input", "env", "error", "host", "matches", "pscmdlet", "psscriptroot",
@@ -41,7 +46,9 @@ for p in files({".ps1"}):
     for k, v in sorted(names.items()):
         if len(v) > 1:
             fails.append(f"{rel}: case-clashing variables {sorted(v)} are ONE variable in PowerShell")
-    cmd = ["powershell", "-NoProfile", "-Command",
+    if not PS:
+        continue
+    cmd = [PS, "-NoProfile", "-Command",
            "$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('%s',[ref]$null,[ref]$e);$e|%%{$_.Extent.StartLineNumber.ToString()+': '+$_.Message}" % p]
     out = subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
     if out:
