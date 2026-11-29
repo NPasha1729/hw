@@ -12,13 +12,18 @@ Nothing is uploaded anywhere.
 
     [Net.ServicePointManager]::SecurityProtocol='Tls12'; irm https://raw.githubusercontent.com/NPasha1729/hw/main/go.ps1 | iex
 
-**Mac (basic checks):** open Terminal and type:
+**Mac, from the USB stick (best, works offline):** open the stick in Finder, double-click `go.command`.
+Terminal opens and runs the same flow as Windows: questions, one plan screen, then non-stop tests (disk,
+render, local AI on the Mac's GPU, CPU stress, GPU stress last), then the manual checks. It asks for the Mac's
+admin password once, for the disk-wear check (skip it and that line says INCOMPLETE).
+If Finder says it can't open `go.command`: open Terminal and type `bash /Volumes/HW/go.sh`.
+
+**Mac, over your phone hotspot (facts only, no load tests):** open Terminal and type:
 
     bash <(curl -sL https://raw.githubusercontent.com/NPasha1729/hw/main/go.sh)
 
-From the stick on a Mac: `bash /Volumes/HW/go.sh` (from the stick it also runs the local AI test on the Mac's GPU).
-The Mac script is tested on GitHub's macOS machines (Apple silicon and Intel) on every change; battery and
-Activation Lock lines can only be proven on a real Mac. It reads facts only: no load tests yet on Mac.
+The Mac script is tested on GitHub's macOS machines (Apple silicon and Intel) on every change. Battery,
+Activation Lock, real heat and SSD wear can only be proven on a real Mac.
 
 ## What happens (Windows)
 

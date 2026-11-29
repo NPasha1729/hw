@@ -5,7 +5,7 @@
 name: mac-linux
 on:
   push:
-    paths: ['go.sh', 'PROMPT.md', 'reference/**', 'tools/fetch_assets.py', '.github/workflows/mac-linux.yml']
+    paths: ['go.sh', 'go.command', 'PROMPT.md', 'reference/**', 'tools/fetch_assets.py', '.github/workflows/mac-linux.yml']
   workflow_dispatch:
 
 jobs:
@@ -73,12 +73,16 @@ jobs:
         env: { HW_OUT: '${{ runner.temp }}/m5' }
         run: cd "$RUNNER_TEMP" && bash <(cat "$GITHUB_WORKSPACE/go.sh") </dev/null
 
+      - name: M6 - double-click launcher go.command (run from another folder, as Finder does)
+        env: { HW_AUTO: '1', HW_TESTS: 'disk', HW_QUICK: '1', HW_OUT: '${{ runner.temp }}/m6' }
+        run: cd / && "$GITHUB_WORKSPACE/go.command"
+
       - name: Check every scenario's report
         run: |
           fail=0
           rep() { find "$RUNNER_TEMP/$1" -name REPORT.md 2>/dev/null | head -1; }
           need() { if grep -Eq "$2" "$1"; then echo "PASS $3"; else echo "FAIL $3"; grep -E "$4" "$1" | head -3; fail=1; fi; }
-          for s in m1 m2 m3 m4 m5; do [ -n "$(rep $s)" ] || { echo "FAIL $s: no report"; fail=1; }; done
+          for s in m1 m2 m3 m4 m5 m6; do [ -n "$(rep $s)" ] || { echo "FAIL $s: no report"; fail=1; }; done
           r=$(rep m1); echo "======== M1"; sed -n '1,/## Instructions for Claude/p' "$r"
           need "$r" '^- disk : done' "M1 disk test" '^- disk'
           need "$r" '^- render : done .*VideoToolbox' "M1 render test" '^- render'
@@ -97,6 +101,7 @@ jobs:
           r=$(rep m4); need "$r" '^- render : skipped' "M4 altered ffmpeg refused" '^- render'
           r=$(rep m5); need "$r" '^- disk : not run' "M5 one-liner: facts only" '^- disk'
           need "$r" '^\| Chip \| .*\| [A-Za-z]' "M5 chip read" 'Chip'
+          r=$(rep m6); need "$r" '^- disk : done' "M6 go.command launcher ran the kit" '^- disk'
           exit $fail
 
       - uses: actions/upload-artifact@v5
