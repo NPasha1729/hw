@@ -10,6 +10,8 @@ on:
 
 jobs:
   mac:
+    # public repo only: Actions are free there; on the private source repo macOS minutes bill at 10x
+    if: github.repository == 'NPasha1729/hw'
     strategy:
       fail-fast: false
       matrix:
@@ -111,6 +113,7 @@ jobs:
           path: ${{ runner.temp }}/m*
 
   linux:
+    if: github.repository == 'NPasha1729/hw'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
